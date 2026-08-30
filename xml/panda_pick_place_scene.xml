@@ -1,0 +1,71 @@
+<mujoco model="panda_pick_place_scene">
+  <!-- Place this file next to panda.xml so panda.xml's relative
+       meshdir="assets" resolves correctly. Do NOT add a <compiler>
+       tag here that overrides meshdir. -->
+  <include file="panda.xml"/>
+
+  <option timestep="0.002" integrator="implicitfast" gravity="0 0 -9.81"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="120" elevation="-20"/>
+  </visual>
+
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture type="2d" name="groundplane" builtin="checker" mark="edge"
+             rgb1="0.2 0.3 0.4" rgb2="0.1 0.2 0.3" markrgb="0.8 0.8 0.8"
+             width="300" height="300"/>
+    <material name="groundplane" texture="groundplane" texuniform="true"
+              texrepeat="5 5" reflectance="0.2"/>
+    <material name="table_mat" rgba="0.55 0.4 0.3 1"/>
+  </asset>
+
+  <worldbody>
+    <light pos="0 0 3" dir="0 0 -1" diffuse="0.8 0.8 0.8"/>
+    <light pos="1 -1 2.5" dir="-0.4 0.4 -1" diffuse="0.4 0.4 0.4"/>
+
+    <!-- Floor 0.4m below the table top so the table legs are visible. -->
+    <geom name="floor" type="plane" size="0 0 0.05" pos="0 0 -0.4" material="groundplane"/>
+
+    <!-- Table: top surface at z=0 (panda base sits on it). Table centered
+         slightly forward so the panda sits near the back edge. -->
+    <body name="table" pos="0.25 0 -0.4">
+      <geom name="table_top" type="box" size="0.6 0.4 0.02" pos="0 0 0.38" material="table_mat"/>
+      <geom name="table_leg_1" type="box" size="0.03 0.03 0.19" pos=" 0.55  0.35 0.19" material="table_mat"/>
+      <geom name="table_leg_2" type="box" size="0.03 0.03 0.19" pos=" 0.55 -0.35 0.19" material="table_mat"/>
+      <geom name="table_leg_3" type="box" size="0.03 0.03 0.19" pos="-0.55  0.35 0.19" material="table_mat"/>
+      <geom name="table_leg_4" type="box" size="0.03 0.03 0.19" pos="-0.55 -0.35 0.19" material="table_mat"/>
+    </body>
+
+    <!-- Small red cube in front of the gripper, resting on the table top (z=0). -->
+    <body name="cube" pos="0.5 0 0.03">
+      <freejoint/>
+      <geom name="cube_geom" type="box" size="0.02 0.02 0.02" rgba="1 0 0 1"
+            mass="0.05" friction="1.0 0.05 0.001" condim="4"/>
+    </body>
+
+    <!-- Blue cube, flanking the red cube on the +y side -->
+    <body name="cube2" pos="0.5 0.12 0.03">
+      <freejoint/>
+      <geom name="cube2_geom" type="box" size="0.02 0.02 0.02" rgba="0 0 1 1"
+            mass="0.05" friction="1.0 0.05 0.001" condim="4"/>
+    </body>
+
+    <!-- Yellow cube, flanking the red cube on the -y side -->
+    <body name="cube3" pos="0.5 -0.12 0.03">
+      <freejoint/>
+      <geom name="cube3_geom" type="box" size="0.02 0.02 0.02" rgba="1 1 0 1"
+            mass="0.05" friction="1.0 0.05 0.001" condim="4"/>
+    </body>
+
+    <!-- Green target pad: thin disc on the table, off to the side. -->
+    <body name="target_pad" pos="0.5 0.25 0.001">
+      <geom name="target_pad_geom" type="cylinder" size="0.05 0.001"
+            rgba="0 1 0 0.5" contype="0" conaffinity="0"/>
+    </body>
+
+  </worldbody>
+
+</mujoco>
