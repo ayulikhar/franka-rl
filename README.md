@@ -1,4 +1,4 @@
-# 🤖 Franka RL — Learning Robotic Manipulation with PPO in MuJoCo
+# 🤖 Franka RL: Learning Robotic Manipulation with PPO in MuJoCo
 
 > **A research-oriented reinforcement learning pipeline for training a Franka Panda robot to perform planar object-pushing manipulation in MuJoCo.**
 
