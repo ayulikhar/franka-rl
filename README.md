@@ -1,5 +1,9 @@
 # 🤖 Franka RL: Learning Robotic Manipulation with PPO in MuJoCo
 
+[![Live 3D viewer](https://img.shields.io/badge/3D_viewer-open_in_browser-2563d9?style=for-the-badge)](https://ayulikhar.github.io/franka-rl/)
+
+The viewer replays recorded MuJoCo runs of the trained policy (39% success over 100 episodes) and lets you orbit the scene and pose the arm.
+
 > **A research-oriented reinforcement learning pipeline for training a Franka Panda robot to perform planar object-pushing manipulation in MuJoCo.**
 
 <p align="center">
