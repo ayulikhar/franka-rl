@@ -52,11 +52,11 @@ function setJ(i,v){const j=joints[i];j.v=Math.max(j.lo,Math.min(j.hi,v));j.g.qua
 const rows=a=>a.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
 function graph(id,v,ref,cur){const lo=Math.min(0,...v),hi=Math.max(ref||0,0,...v),X=i=>i/(v.length-1||1)*100,Y=y=>47-(y-lo)/(hi-lo||1)*44,l=(d,x)=>`<path d="${d}" fill="none" vector-effect="non-scaling-stroke" ${x}/>`;
 $(id).innerHTML=l('M'+v.map((y,i)=>X(i)+' '+Y(y)).join('L'),'stroke="var(--acc)" stroke-width="2"')+(ref!=null?l(`M0 ${Y(ref)}H100`,'stroke="var(--mute)" stroke-dasharray="4"'):'')+(cur!=null?l(`M${X(cur)} 0V50`,'stroke="var(--fg)"'):'')}
-function show(){const r=D.runs[e],s=r.f[f];s.q.forEach((v,i)=>setJ(i,v));cube.position.fromArray(s.c);quat(cube,s.c.slice(3));goal.position.set(r.g[0],r.g[1],.002);cube.material.color.set(f<r.f.length-1?0x56708f:r.ok?0x2e9e6b:0xd9534f);
+function show(){const r=D.runs[e],s=r.f[f];if(f==r.f.length-1){const b=$('runs').children[e];b.className=r.ok?'ok':'no';b.textContent=(e+1)+(r.ok?' ✓':' ✗')}s.q.forEach((v,i)=>setJ(i,v));cube.position.fromArray(s.c);quat(cube,s.c.slice(3));goal.position.set(r.g[0],r.g[1],.002);cube.material.color.set(f<r.f.length-1?0x56708f:r.ok?0x2e9e6b:0xd9534f);
 $('live').innerHTML=rows([['Step',f+' / '+(r.f.length-1)],['Cube to target',(s.d*100).toFixed(1)+' cm'],['Result',f<r.f.length-1?'Running':r.ok?'Success':'Missed']]);graph('dg',r.f.map(x=>x.d),.03,f)}
 const playing=v=>{on=v;$('play').textContent=v?'Pause':'Play';if(v)show()};
 function pick(i){e=i;f=0;hold=0;[...$('runs').children].forEach((b,k)=>b.setAttribute('aria-pressed',k==i));show()}
-D.runs.forEach((r,i)=>{const b=document.createElement('button');b.textContent=(i+1)+(r.ok?' ✓':' ✗');b.onclick=()=>{pick(i);playing(true)};b.className=r.ok?'ok':'no';$('runs').append(b)});
+D.runs.forEach((r,i)=>{const b=document.createElement('button');b.textContent=i+1;b.onclick=()=>{pick(i);playing(true)};$('runs').append(b)});
 joints.forEach((j,i)=>{$('sl').insertAdjacentHTML('beforeend',`<label>Joint ${i+1} <b id="o${i}"></b><input type="range" id="s${i}" min="${j.lo}" max="${j.hi}" step="0.01"></label>`);$('s'+i).oninput=v=>{playing(false);setJ(i,+v.target.value)}});
 $('sum').innerHTML=rows([['Success rate (100 runs)',D.m.ok+'%'],['Zero-action baseline','0%'],['Mean episode length',D.m.len+' steps'],['Median final distance',D.m.med+' cm'],['Training steps','500,000']]);
 graph('tg',D.curve);
