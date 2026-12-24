@@ -21,7 +21,7 @@ from gymnasium import spaces
 # Constants tuned for the panda_pick_place_scene.xml layout
 # ---------------------------------------------------------------------------
 SCENE_XML = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         "panda_pick_place_scene.xml")
+                         "xml", "panda_pick_place_scene.xml")
 
 # Table top is at world z = 0 in this scene.
 TABLE_Z = 0.0
@@ -31,6 +31,11 @@ PUSH_HEIGHT = 0.025
 CUBE_REST_Z = 0.02
 # Maximum lift above rest before we declare the cube "lifted" (failure).
 MAX_CUBE_LIFT = 0.04
+
+# Control point between the closed fingertips, in the hand body frame.
+TCP_OFFSET = np.array([0.0, 0.0, 0.1034])
+# Hand orientation held by IK: pointing straight down (w, x, y, z).
+HAND_DOWN_QUAT = np.array([0.0, 1.0, 0.0, 0.0])
 
 # Workspace box in world XY for cube + target sampling and IK clipping.
 WORKSPACE_X = (0.40, 0.60)
@@ -151,49 +156,58 @@ class PandaPushEnv(gym.Env):
         return int(self.model.jnt_dofadr[jnt_adr])
 
     # ------------------------------------------------------------------
-    # Damped least-squares IK for the left finger position (planar target)
+    # Damped least-squares IK: fingertip position + hand pointing down
     # ------------------------------------------------------------------
+    def _tcp_pos(self) -> np.ndarray:
+        R = self.data.xmat[self.hand_body_id].reshape(3, 3)
+        return self.data.xpos[self.hand_body_id] + R @ TCP_OFFSET
+
     def _ik_arm_to_xyz(self, target_xyz: np.ndarray,
                        seed_q: Optional[np.ndarray] = None,
                        iters: int = 80,
                        damping: float = 0.08,
                        tol: float = 1e-3) -> np.ndarray:
-        """Solve for arm qpos that places the left finger body at target_xyz.
+        """Solve for arm qpos that puts the TCP at target_xyz, hand down.
 
-        Returns the resulting joint configuration; leaves self.data mutated.
+        Returns the joint configuration. self.data is restored afterwards,
+        so solving never teleports the simulated arm.
         """
+        saved_q = self.data.qpos.copy()
         if seed_q is not None:
-            for adr, q in zip(self.arm_qpos_adr, seed_q):
-                self.data.qpos[adr] = q
+            self.data.qpos[self.arm_qpos_adr] = seed_q
 
         jac_pos = np.zeros((3, self.model.nv))
         jac_rot = np.zeros((3, self.model.nv))
+        conj, q_err, rot_err = np.zeros(4), np.zeros(4), np.zeros(3)
+        lo, hi = self.model.jnt_range[self.arm_joint_ids].T
 
         for _ in range(iters):
             mujoco.mj_forward(self.model, self.data)
-            cur = self.data.xpos[self.left_finger_id].copy()
-            err = target_xyz - cur
-            if np.linalg.norm(err) < tol:
+            tcp = self._tcp_pos()
+            pos_err = target_xyz - tcp
+            mujoco.mju_negQuat(conj, self.data.xquat[self.hand_body_id])
+            mujoco.mju_mulQuat(q_err, HAND_DOWN_QUAT, conj)
+            mujoco.mju_quat2Vel(rot_err, q_err, 1.0)
+            if np.linalg.norm(pos_err) < tol and np.linalg.norm(rot_err) < 0.01:
                 break
-            mujoco.mj_jacBody(self.model, self.data, jac_pos, jac_rot,
-                              self.left_finger_id)
-            # Reduce jacobian to arm DoFs only.
-            J = jac_pos[:, self.arm_qvel_adr]  # 3 x 7
-            # Damped least squares.
-            JT = J.T
-            lam2 = damping * damping
-            dq = JT @ np.linalg.solve(J @ JT + lam2 * np.eye(3), err)
-            for adr, dqi in zip(self.arm_qpos_adr, dq):
-                self.data.qpos[adr] += dqi
+            mujoco.mj_jac(self.model, self.data, jac_pos, jac_rot,
+                          tcp, self.hand_body_id)
+            J = np.vstack([jac_pos, jac_rot])[:, self.arm_qvel_adr]  # 6 x 7
+            err = np.concatenate([pos_err, rot_err])
+            dq = J.T @ np.linalg.solve(J @ J.T + damping ** 2 * np.eye(6), err)
+            self.data.qpos[self.arm_qpos_adr] = np.clip(
+                self.data.qpos[self.arm_qpos_adr] + dq, lo, hi)
 
+        solved = self.data.qpos[self.arm_qpos_adr].copy()
+        self.data.qpos[:] = saved_q
         mujoco.mj_forward(self.model, self.data)
-        return np.array([self.data.qpos[adr] for adr in self.arm_qpos_adr])
+        return solved
 
     # ------------------------------------------------------------------
     # Observation
     # ------------------------------------------------------------------
     def _get_obs(self) -> np.ndarray:
-        ee = self.data.xpos[self.left_finger_id]
+        ee = self._tcp_pos()
         cube = self.data.xpos[self.cube_body_id]
         target = self.model.body_pos[self.target_body_id]
         cube_to_target = target[:2] - cube[:2]
@@ -210,7 +224,7 @@ class PandaPushEnv(gym.Env):
         return obs.astype(np.float32)
 
     def _get_info(self) -> dict:
-        ee = self.data.xpos[self.left_finger_id]
+        ee = self._tcp_pos()
         cube = self.data.xpos[self.cube_body_id]
         target = self.model.body_pos[self.target_body_id]
         cube_target = float(np.linalg.norm(cube[:2] - target[:2]))
@@ -304,7 +318,8 @@ class PandaPushEnv(gym.Env):
         self.data.ctrl[self.gripper_act_id] = 0.0
 
         target_xyz = np.array([approach_xy[0], approach_xy[1], self.push_height])
-        self._ik_arm_to_xyz(target_xyz, seed_q=PUSH_HOME_Q)
+        self.data.qpos[self.arm_qpos_adr] = self._ik_arm_to_xyz(
+            target_xyz, seed_q=PUSH_HOME_Q, iters=200)
 
         # Sync actuator setpoints to solved qpos.
         for aid, adr in zip(self.arm_act_ids, self.arm_qpos_adr):
@@ -329,7 +344,7 @@ class PandaPushEnv(gym.Env):
         action = np.clip(action, -1.0, 1.0)
 
         # Current EE position -> desired planar position after this step.
-        ee = self.data.xpos[self.left_finger_id].copy()
+        ee = self._tcp_pos()
         desired = np.array([
             ee[0] + action[0] * self.action_scale,
             ee[1] + action[1] * self.action_scale,
@@ -365,7 +380,7 @@ class PandaPushEnv(gym.Env):
         if n > 1e-6:
             self._approach_xy = cube_pos[:2] - 0.04 * direction / n
 
-        ee_now = self.data.xpos[self.left_finger_id]
+        ee_now = self._tcp_pos()
         r_progress = 8.0 * (self._prev_cube_target_dist - cube_target_dist)
         r_stay_behind = -1.0 * float(
             np.linalg.norm(ee_now[:2] - self._approach_xy)
