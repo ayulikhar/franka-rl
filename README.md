@@ -2,7 +2,9 @@
 
 [![Live 3D viewer](https://img.shields.io/badge/3D_viewer-open_in_browser-2563d9?style=for-the-badge)](https://ayulikhar.github.io/franka-rl/)
 
-The viewer replays recorded MuJoCo runs of the trained policy (39% success over 100 episodes) and lets you orbit the scene and pose the arm.
+The viewer replays recorded MuJoCo runs of an **earlier** policy (39% success over 100 episodes), trained before the fingertip and hand-orientation fixes. It lets you orbit the scene and pose the arm.
+
+**Latest result:** 51% success on 100 unseen starts with PPO after about 2 million steps ([details](results/ppo_2M/README.md)).
 
 > **A research-oriented reinforcement learning pipeline for training a Franka Panda robot to perform planar object-pushing manipulation in MuJoCo.**
 
