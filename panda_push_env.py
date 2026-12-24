@@ -32,6 +32,9 @@ CUBE_REST_Z = 0.02
 # Maximum lift above rest before we declare the cube "lifted" (failure).
 MAX_CUBE_LIFT = 0.04
 
+# v2: the cube must stay on the pad this many consecutive steps to succeed.
+HOLD_STEPS = 10
+
 # Control point between the closed fingertips, in the hand body frame.
 TCP_OFFSET = np.array([0.0, 0.0, 0.1034])
 # Hand orientation held by IK: pointing straight down (w, x, y, z).
@@ -111,9 +114,9 @@ class PandaPushEnv(gym.Env):
             low=-1.0, high=1.0, shape=(2,), dtype=np.float32,
         )
         # obs = ee_xyz(3) cube_xyz(3) target_xy(2) (cube-target)_xy(2)
-        #       (ee-cube)_xy(2) arm_qpos(7) = 19
+        #       (ee-cube)_xy(2) arm_qpos(7) cube_vel_xy(2) ee_vel_xy(2) hold(1) = 24
         self.observation_space = spaces.Box(
-            low=-np.inf, high=np.inf, shape=(19,), dtype=np.float32,
+            low=-np.inf, high=np.inf, shape=(24,), dtype=np.float32,
         )
 
         # ---- rng ---------------------------------------------------------
@@ -122,6 +125,9 @@ class PandaPushEnv(gym.Env):
         self._step_count = 0
         self._prev_cube_target_dist = 0.0
         self._approach_xy = np.zeros(2, dtype=np.float64)
+        self._hold = self._best_hold = 0
+        self._prev_ee_xy = np.zeros(2)
+        self._prev_cube_xy = np.zeros(2)
 
     # ------------------------------------------------------------------
     # Small MJCF lookup helpers
@@ -220,6 +226,10 @@ class PandaPushEnv(gym.Env):
             cube_to_target.astype(np.float32),
             ee_to_cube.astype(np.float32),
             arm_q.astype(np.float32),
+            # movement since the last step, in units of the largest action
+            (cube[:2] - self._prev_cube_xy) / self.action_scale,
+            (ee[:2] - self._prev_ee_xy) / self.action_scale,
+            [self._hold / HOLD_STEPS],
         ])
         return obs.astype(np.float32)
 
@@ -234,8 +244,7 @@ class PandaPushEnv(gym.Env):
             "cube_target_dist": cube_target,
             "ee_cube_dist": ee_cube,
             "cube_lift": cube_lift,
-            "is_success": bool(cube_target < self.success_radius
-                                and cube_lift < 0.02),
+            "is_success": self._hold >= HOLD_STEPS,
             "cube_fell": bool(cube[2] < TABLE_Z - 0.05),
             "cube_lifted": bool(cube_lift > MAX_CUBE_LIFT),
         }
@@ -329,6 +338,9 @@ class PandaPushEnv(gym.Env):
         mujoco.mj_forward(self.model, self.data)
 
         self._step_count = 0
+        self._hold = self._best_hold = 0
+        self._prev_ee_xy = self._tcp_pos()[:2].copy()
+        self._prev_cube_xy = self.data.xpos[self.cube_body_id][:2].copy()
         cube_pos = self.data.xpos[self.cube_body_id]
         self._prev_cube_target_dist = float(
             np.linalg.norm(cube_pos[:2] - target_xy)
@@ -345,6 +357,8 @@ class PandaPushEnv(gym.Env):
 
         # Current EE position -> desired planar position after this step.
         ee = self._tcp_pos()
+        self._prev_ee_xy = ee[:2].copy()
+        self._prev_cube_xy = self.data.xpos[self.cube_body_id][:2].copy()
         desired = np.array([
             ee[0] + action[0] * self.action_scale,
             ee[1] + action[1] * self.action_scale,
@@ -381,13 +395,17 @@ class PandaPushEnv(gym.Env):
             self._approach_xy = cube_pos[:2] - 0.04 * direction / n
 
         ee_now = self._tcp_pos()
-        r_progress = 8.0 * (self._prev_cube_target_dist - cube_target_dist)
-        r_stay_behind = -1.0 * float(
-            np.linalg.norm(ee_now[:2] - self._approach_xy)
-        )
-        r_no_lift = -40.0 * max(0.0, cube_pos[2] - CUBE_REST_Z) ** 2
-        r_height = -8.0 * (ee_now[2] - self.push_height) ** 2
-        r_action = -0.08 * float(np.sum(action * action))
+        on_pad = (cube_target_dist < self.success_radius
+                  and cube_pos[2] - CUBE_REST_Z < 0.02)
+        self._hold = self._hold + 1 if on_pad else 0
+
+        r_progress = 30.0 * (self._prev_cube_target_dist - cube_target_dist)
+        r_stay_behind = 0.0 if on_pad else -0.1 * float(
+            np.linalg.norm(ee_now[:2] - self._approach_xy))
+        r_action = -0.01 * float(np.sum(action * action))
+        # Paid once per new longest hold, so hopping on and off earns nothing.
+        r_hold = 0.5 * max(0, self._hold - self._best_hold)
+        self._best_hold = max(self._best_hold, self._hold)
 
         info = self._get_info()
         terminated = False
@@ -396,11 +414,10 @@ class PandaPushEnv(gym.Env):
             bonus = 12.0
             terminated = True
         elif info["cube_fell"] or info["cube_lifted"]:
-            bonus = -8.0
+            bonus = -20.0   # worse than any amount of accumulated step cost
             terminated = True
 
-        reward = (r_progress + r_stay_behind + r_no_lift + r_height
-                  + r_action + bonus)
+        reward = r_progress + r_stay_behind + r_action + r_hold + bonus
 
         self._prev_cube_target_dist = cube_target_dist
 
